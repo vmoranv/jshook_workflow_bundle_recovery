@@ -2,70 +2,176 @@ import {
   createWorkflow,
   type WorkflowExecutionContext,
   SequenceNodeBuilder,
-  toolNode,
 } from '@jshookmcp/extension-sdk/workflow';
 
-const workflowId = 'workflow.template-capture.v1';
+const workflowId = 'workflow.bundle-recovery.v1';
 
-export default createWorkflow(workflowId, 'Template Capture Workflow')
+/**
+ * Bundle Recovery — Reverse Mission Workflow
+ *
+ * End-to-end bundle analysis workflow:
+ *   1. Collects all scripts from the target page
+ *   2. Detects source maps and attempts recovery
+ *   3. Identifies webpack/rollup/parcel bundles
+ *   4. Enumerates modules and entry points
+ *   5. Runs webcrack for code unpacking/deobfuscation
+ *   6. Extracts function dependency trees for key modules
+ *   7. Exports structured module map and evidence
+ */
+export default createWorkflow(workflowId, 'Bundle Recovery')
   .description(
-    'TypeScript-first MVP workflow that enables network capture, navigates to a page, collects surface data in parallel, extracts auth, and emits a summary.',
+    'Collects scripts, recovers source maps, identifies bundlers (webpack/rollup/parcel), enumerates modules, runs webcrack deobfuscation, and extracts function trees.',
   )
-  .tags(['workflow', 'template', 'parallel', 'capture'])
-  .timeoutMs(10 * 60_000)
-  .defaultMaxConcurrency(4)
+  .tags([
+    'reverse',
+    'bundle',
+    'webpack',
+    'sourcemap',
+    'deobfuscation',
+    'webcrack',
+    'module',
+    'mission',
+  ])
+  .timeoutMs(15 * 60_000)
+  .defaultMaxConcurrency(3)
   .buildGraph((ctx: WorkflowExecutionContext) => {
-    const prefix = 'workflows.templateCapture';
-    const url = String(ctx.getConfig(`${prefix}.url`, 'https://example.com'));
-    const waitUntil = String(ctx.getConfig(`${prefix}.waitUntil`, 'domcontentloaded'));
-    const requestTail = Number(ctx.getConfig(`${prefix}.requestTail`, 20));
-    const maxConcurrency = Number(ctx.getConfig(`${prefix}.parallel.maxConcurrency`, 4));
-    const collectConsoleLogs = Boolean(ctx.getConfig(`${prefix}.collectConsoleLogs`, true));
-    const logLimit = Number(ctx.getConfig(`${prefix}.consoleLogLimit`, 50));
+    const prefix = 'workflows.bundleRecovery';
 
-    const root = new SequenceNodeBuilder('template-capture-root');
+    // ── Config ──────────────────────────────────────────────────────
+    const url = String(ctx.getConfig(`${prefix}.url`, 'https://example.com'));
+    const waitUntil = String(ctx.getConfig(`${prefix}.waitUntil`, 'networkidle0'));
+    const collectInline = Boolean(ctx.getConfig(`${prefix}.collectInline`, true));
+    const maxScripts = Number(ctx.getConfig(`${prefix}.maxScripts`, 50));
+    const runWebcrack = Boolean(ctx.getConfig(`${prefix}.runWebcrack`, true));
+    const extractFunctionTree = Boolean(ctx.getConfig(`${prefix}.extractFunctionTree`, true));
+    const maxConcurrency = Number(ctx.getConfig(`${prefix}.parallel.maxConcurrency`, 3));
+    const moduleSearchDepth = Number(ctx.getConfig(`${prefix}.moduleSearchDepth`, 4));
+
+    const root = new SequenceNodeBuilder('bundle-recovery-root');
 
     root
-      .tool('enable-network', 'network_enable', { input: { enableExceptions: true } })
-      .tool('navigate', 'page_navigate', { input: { url, waitUntil } })
-      .parallel('collect-surface', (p) => {
+      // ── Phase 1: Navigate & Enable ────────────────────────────────
+      .tool('enable-network', 'network_enable', {
+        input: { enableExceptions: true },
+      })
+      .tool('navigate', 'page_navigate', {
+        input: { url, waitUntil },
+      })
+
+      // ── Phase 2: Collect Scripts ──────────────────────────────────
+      .tool('collect-scripts', 'collect_code', {
+        input: {
+          includeInline: collectInline,
+          limit: maxScripts,
+        },
+      })
+
+      // ── Phase 3: Parallel Analysis ────────────────────────────────
+      .parallel('analyse-bundles', (p) => {
         p.maxConcurrency(maxConcurrency)
           .failFast(false)
-          .tool('collect-local-storage', 'page_get_local_storage')
-          .tool('collect-cookies', 'page_get_cookies')
-          .tool('collect-requests', 'network_get_requests', { input: { tail: requestTail } })
-          .tool('collect-links', 'page_get_all_links');
-
-        if (collectConsoleLogs) {
-          p.tool('collect-console-logs', 'console_get_logs', { input: { limit: logLimit } });
-        }
+          // Detect & fetch source maps
+          .tool('detect-sourcemaps', 'source_map_detect', {
+            input: {},
+          })
+          .tool('fetch-sourcemaps', 'source_map_fetch', {
+            input: {},
+          })
+          // Identify bundler type
+          .tool('detect-bundler', 'js_bundle_detect', {
+            input: {},
+          })
+          // Search for webpack/rollup runtime signatures
+          .tool('search-webpack', 'js_bundle_search', {
+            input: {
+              bundlerType: 'webpack',
+            },
+          })
+          // Detect obfuscation
+          .tool('detect-obfuscation', 'detect_obfuscation', {
+            input: {},
+          });
       })
-      .tool('extract-auth', 'network_extract_auth', { input: { minConfidence: 0.4 } })
-      .tool('emit-summary', 'console_execute', {
+
+      // ── Phase 4: Source Map Recovery ──────────────────────────────
+      .tool('recover-sourcemaps', 'source_map_recover', {
+        input: {},
+      })
+
+      // ── Phase 5: Module Enumeration ───────────────────────────────
+      .tool('enumerate-modules', 'js_bundle_enumerate_modules', {
         input: {
-          expression: `(${JSON.stringify({
-            status: 'template_capture_complete',
+          depth: moduleSearchDepth,
+        },
+      });
+
+    // ── Phase 6: Webcrack (Optional) ────────────────────────────────
+    if (runWebcrack) {
+      root.tool('run-webcrack', 'webcrack_unpack', {
+        input: {},
+      });
+    }
+
+    // ── Phase 7: Function Tree (Optional) ───────────────────────────
+    if (extractFunctionTree) {
+      root.tool('extract-function-tree', 'extract_function_tree', {
+        input: {
+          targetParam: '__webpack_require__',
+          depth: 3,
+        },
+      });
+    }
+
+    root
+      // ── Phase 8: Evidence Recording ───────────────────────────────
+      .tool('create-evidence-session', 'instrumentation_session_create', {
+        input: {
+          name: `bundle-recovery-${new Date().toISOString().slice(0, 10)}`,
+          metadata: { url, workflowId },
+        },
+      })
+      .tool('record-artifact', 'instrumentation_artifact_record', {
+        input: {
+          type: 'bundle_analysis',
+          label: `Bundle analysis for ${url}`,
+          metadata: { url, maxScripts, runWebcrack, extractFunctionTree },
+        },
+      })
+
+      // ── Phase 9: Session Insight ──────────────────────────────────
+      .tool('emit-insight', 'append_session_insight', {
+        input: {
+          insight: JSON.stringify({
+            status: 'bundle_recovery_complete',
             workflowId,
             url,
-            waitUntil,
-            requestTail,
-            maxConcurrency,
-            collectConsoleLogs,
-          })})`,
+            maxScripts,
+            runWebcrack,
+            extractFunctionTree,
+          }),
         },
       });
 
     return root;
   })
   .onStart((ctx) => {
-    ctx.emitMetric('workflow_runs_total', 1, 'counter', { workflowId, stage: 'start' });
+    ctx.emitMetric('workflow_runs_total', 1, 'counter', {
+      workflowId,
+      mission: 'bundle_recovery',
+      stage: 'start',
+    });
   })
   .onFinish((ctx) => {
-    ctx.emitMetric('workflow_runs_total', 1, 'counter', { workflowId, stage: 'finish' });
+    ctx.emitMetric('workflow_runs_total', 1, 'counter', {
+      workflowId,
+      mission: 'bundle_recovery',
+      stage: 'finish',
+    });
   })
   .onError((ctx, error) => {
     ctx.emitMetric('workflow_errors_total', 1, 'counter', {
       workflowId,
+      mission: 'bundle_recovery',
       stage: 'error',
       error: error.name,
     });
