@@ -1,6 +1,7 @@
 name: bundle-recovery
 description: JSHook workflow for bundle-recovery
 author: vmoranv
+source_repo: https://github.com/vmoranv/jshook_workflow_bundle_recovery
 tags:
   - workflow
   - bundle-recovery
