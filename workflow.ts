@@ -1,7 +1,7 @@
 import {
-  createWorkflow,
+  defineWorkflow,
+  sequenceStep,
   type WorkflowExecutionContext,
-  SequenceNodeBuilder,
 } from '@jshookmcp/extension-sdk/workflow';
 
 const workflowId = 'workflow.bundle-recovery.v1';
@@ -18,8 +18,9 @@ const workflowId = 'workflow.bundle-recovery.v1';
  *   6. Extracts function dependency trees for key modules
  *   7. Exports structured module map and evidence
  */
-export default createWorkflow(workflowId, 'Bundle Recovery')
-  .description(
+export default defineWorkflow(workflowId, 'Bundle Recovery', (workflow) =>
+  workflow
+.description(
     'Collects scripts, recovers source maps, identifies bundlers (webpack/rollup/parcel), enumerates modules, runs webcrack deobfuscation, and extracts function trees.',
   )
   .tags([
@@ -47,7 +48,7 @@ export default createWorkflow(workflowId, 'Bundle Recovery')
     const maxConcurrency = Number(ctx.getConfig(`${prefix}.parallel.maxConcurrency`, 3));
     const moduleSearchDepth = Number(ctx.getConfig(`${prefix}.moduleSearchDepth`, 4));
 
-    const root = new SequenceNodeBuilder('bundle-recovery-root');
+    return sequenceStep('bundle-recovery-root', (root) => {
 
     root
       // ── Phase 1: Navigate & Enable ────────────────────────────────
@@ -152,7 +153,7 @@ export default createWorkflow(workflowId, 'Bundle Recovery')
         },
       });
 
-    return root;
+    });
   })
   .onStart((ctx) => {
     ctx.emitMetric('workflow_runs_total', 1, 'counter', {
@@ -176,4 +177,4 @@ export default createWorkflow(workflowId, 'Bundle Recovery')
       error: error.name,
     });
   })
-  .build();
+  );
